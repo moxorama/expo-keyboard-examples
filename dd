@@ -1,0 +1,266 @@
+import { useCallback, useEffect, useMemo, useRef, useState } from "react";
+import { findNodeHandle, TextInput as RNTextInput } from "react-native";
+import { useHeaderHeight } from "@react-navigation/elements";
+import {
+  Box,
+  Button,
+  ButtonText,
+  Heading,
+  Input,
+  InputField,
+  ScrollView,
+  Text,
+  VStack,
+} from "@/components/ui";
+import BottomSheet, {
+  BottomSheetBackdrop,
+  BottomSheetFooter,
+  BottomSheetView,
+  useBottomSheetInternal,
+} from "@gorhom/bottom-sheet";
+import { GestureHandlerRootView } from "react-native-gesture-handler";
+import { useReanimatedKeyboardAnimation } from "react-native-keyboard-controller";
+import { useAnimatedReaction, useSharedValue } from "react-native-reanimated";
+
+// Custom input that integrates with Gorhom Bottom Sheet's keyboard handling.
+// Instead of using onFocus/onBlur, this version uses keyboard height from
+// react-native-keyboard-controller to drive animatedKeyboardState.
+function BottomSheetInput({
+  value,
+  onChangeText,
+  placeholder,
+}: {
+  value: string;
+  onChangeText: (text: string) => void;
+  placeholder?: string;
+}) {
+  const inputRef = useRef<RNTextInput>(null);
+  const { animatedKeyboardState, textInputNodesRef } = useBottomSheetInternal();
+  const { height: keyboardHeight } = useReanimatedKeyboardAnimation();
+
+  // Store the node handle as a shared value so it's accessible from worklets.
+  const nodeHandle = useSharedValue<number | null>(null);
+
+  // Register/unregister this input's node handle so the bottom sheet
+  // knows which text inputs live inside it.
+  useEffect(() => {
+    const componentNode = findNodeHandle(inputRef.current);
+    if (!componentNode) {
+      return;
+    }
+
+    nodeHandle.value = componentNode;
+
+    if (!textInputNodesRef.current.has(componentNode)) {
+      textInputNodesRef.current.add(componentNode);
+    }
+
+    return () => {
+      const componentNode = findNodeHandle(inputRef.current);
+      if (!componentNode) {
+        return;
+      }
+
+      const keyboardState = animatedKeyboardState.get();
+      if (keyboardState.target === componentNode) {
+        animatedKeyboardState.set((state: any) => ({
+          ...state,
+          target: undefined,
+        }));
+      }
+
+      if (textInputNodesRef.current.has(componentNode)) {
+        textInputNodesRef.current.delete(componentNode);
+      }
+    };
+  }, [textInputNodesRef, animatedKeyboardState, nodeHandle]);
+
+  // React to keyboard height changes from react-native-keyboard-controller.
+  // When keyboard appears (height goes negative), set the target on
+  // animatedKeyboardState. When keyboard disappears (height returns to 0),
+  // clear the target.
+  useAnimatedReaction(
+    () => keyboardHeight.value,
+    (currentHeight, previousHeight) => {
+      "worklet";
+      const handle = nodeHandle.value;
+      if (handle === null) return;
+
+      // height goes from 0 to negative value when keyboard appears
+      if (
+        currentHeight < 0 &&
+        (previousHeight === null || previousHeight >= 0)
+      ) {
+        animatedKeyboardState.set((state: any) => ({
+          ...state,
+          target: handle,
+        }));
+      } else if (
+        currentHeight >= 0 &&
+        previousHeight !== null &&
+        previousHeight < 0
+      ) {
+        animatedKeyboardState.set((state: any) => ({
+          ...state,
+          target: undefined,
+        }));
+      }
+    },
+  );
+
+  return (
+    <Input variant="outline" size="lg">
+      <InputField
+        ref={inputRef}
+        placeholder={placeholder}
+        value={value}
+        onChangeText={onChangeText}
+      />
+    </Input>
+  );
+}
+
+export default function GorhomBottomSheetScreen() {
+  const [value, setValue] = useState("");
+  const headerHeight = useHeaderHeight();
+
+  // ref
+  const bottomSheetRef = useRef<BottomSheet>(null);
+
+  // variables
+  const snapPoints = useMemo(() => ["50%"], []);
+
+  // callbacks
+  const handleSheetChanges = useCallback((index: number) => {
+    console.log("handleSheetChanges", index);
+  }, []);
+
+  const handleClosePress = useCallback(() => {
+    bottomSheetRef.current?.close();
+  }, []);
+
+  const renderBackdrop = useCallback(
+    (props: any) => (
+      <BottomSheetBackdrop
+        {...props}
+        disappearsOnIndex={-1}
+        appearsOnIndex={0}
+      />
+    ),
+    [],
+  );
+
+  const renderFooter = useCallback(
+    (props: any) => (
+      <BottomSheetFooter
+        {...props}
+        bottomInset={0}
+        animatedFooterPosition={props.animatedFooterPosition}
+      >
+        <Box
+          padding={16}
+          backgroundColor="white"
+          borderTopWidth={1}
+          borderColor="gray.200"
+        >
+          <Button onPress={handleClosePress}>
+            <ButtonText>Close Bottom Sheet</ButtonText>
+          </Button>
+        </Box>
+      </BottomSheetFooter>
+    ),
+    [],
+  );
+
+  return (
+    <GestureHandlerRootView style={{ flex: 1 }}>
+      <Box flex={1} backgroundColor="white">
+        <ScrollView padding={24} paddingTop={headerHeight + 24}>
+          <VStack space="lg" marginBottom={24}>
+            <Heading size="xl" color="gray.900">
+              Gorhom Bottom Sheet
+            </Heading>
+            <Text size="md" color="gray.600">
+              Bottom sheet with input and button in footer. Tap the button below
+              to open the bottom sheet.
+            </Text>
+          </VStack>
+
+          <Button
+            onPress={() => bottomSheetRef.current?.expand()}
+            marginBottom={24}
+          >
+            <ButtonText>Open Bottom Sheet</ButtonText>
+          </Button>
+
+          <VStack space="md">
+            <Text size="sm" color="gray.500">
+              The bottom sheet includes:
+            </Text>
+            <VStack space="sm" paddingLeft={16}>
+              <Text size="sm" color="gray.600">
+                • Input field inside the sheet
+              </Text>
+              <Text size="sm" color="gray.600">
+                • Button in the footer
+              </Text>
+              <Text size="sm" color="gray.600">
+                • Keyboard-aware handling
+              </Text>
+              <Text size="sm" color="gray.600">
+                • Backdrop tap to dismiss
+              </Text>
+            </VStack>
+          </VStack>
+        </ScrollView>
+
+        <BottomSheet
+          ref={bottomSheetRef}
+          index={-1}
+          snapPoints={snapPoints}
+          onChange={handleSheetChanges}
+          backdropComponent={renderBackdrop}
+          footerComponent={renderFooter}
+          enablePanDownToClose
+          android_keyboardInputMode="adjustResize"
+          keyboardBehavior="interactive" // Add this
+          keyboardBlurBehavior="restore" // O
+        >
+          <BottomSheetView style={{ flex: 1 }}>
+            <Box flex={1} padding={24}>
+              <VStack space="lg" flex={1}>
+                <Heading size="lg" color="gray.900">
+                  Bottom Sheet Content
+                </Heading>
+                <Text size="md" color="gray.600">
+                  This is a bottom sheet with a custom text input that uses
+                  useBottomSheetInternal to handle onFocus/onBlur events. When
+                  you focus the input, the keyboard will appear and the footer
+                  will move on top.
+                </Text>
+
+                <VStack space="sm">
+                  <Text size="sm" color="gray.500">
+                    Message
+                  </Text>
+                  <BottomSheetInput
+                    placeholder="Type your message..."
+                    value={value}
+                    onChangeText={setValue}
+                  />
+                </VStack>
+
+                <Box flex={1} />
+
+                <Text size="sm" color="gray.500">
+                  The footer button sticks to the top of the keyboard.
+                </Text>
+              </VStack>
+            </Box>
+          </BottomSheetView>
+        </BottomSheet>
+      </Box>
+    </GestureHandlerRootView>
+  );
+}
+the
